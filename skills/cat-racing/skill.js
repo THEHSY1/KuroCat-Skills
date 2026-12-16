@@ -81,11 +81,17 @@
   // sample every 6 m. It contains vehicle coordinates, never an input stream.
   const defaults = {
     track: 0, car: 0, cat: 0, song: 0, laps: 2, trial: false, auto: true,
-    ghost: true, mute: false, effects: true, desktop: true, usePet: true
+    ghost: true, mute: false, effects: true, desktop: true, usePet: true, camera: true, scenes: true
   };
   let prefs = { ...defaults };
   const records = {};
   const recent = [];
+  // Four permanent stamps per track. Old records can prove finishes and wins.
+  const stamps = [0, 0, 0];
+  const stampLabels = () => [
+    tr('完赛', 'Finish'), tr('弹射起跑', 'Launch'), tr('收集 5 鱼', '5 fish'), tr('夺冠', 'Win')
+  ];
+  const earned = mask => stampLabels().filter((_, i) => mask & (1 << i));
   const laps = () => prefs.trial ? 1 : prefs.laps;
   const recordKey = (track, n, trial) => track + (trial ? '-solo' : '-' + n);
   const currentKey = () => recordKey(prefs.track, laps(), prefs.trial);
@@ -129,11 +135,17 @@
         if (result) recent.push(result);
       }
     }
+    stamps.forEach((_, i) => {
+      if (inRange(data.stamps?.[i], 0, 15)) stamps[i] = data.stamps[i];
+    });
+    for (const row of [...recent, ...Object.values(records)]) {
+      stamps[row.track] |= 1 | (!row.trial && row.rank === 1 ? 8 : 0);
+    }
   }
 
   function save() {
     if (storageState !== 'ready') return;
-    const snapshot = JSON.stringify({ prefs, records, recent });
+    const snapshot = JSON.stringify({ prefs, records, recent, stamps });
     if (new TextEncoder().encode(snapshot).length > 60 * 1024) {
       storageState = 'failed';
       showSaveStatus();
@@ -251,6 +263,82 @@
     return portrait;
   }
 
+  // The API has no back view. Estimate a stylized coat from the normalized
+  // portrait, without a breed lookup or a copy of any user's skin definition.
+  function readCoat(portrait) {
+    const pixels = portrait.getContext('2d').getImageData(0, 0, 504, 300).data;
+    const index = (x, y) => (round(y * 2) * 504 + round(252 + x * 2)) * 4;
+    function sample(x, y, radius = 5) {
+      const colors = [[], [], []];
+      for (let j = -radius; j <= radius; j += 2) {
+        for (let i = -radius; i <= radius; i += 2) {
+          const p = index(x + i, y + j);
+          if (pixels[p + 3] < 180) continue;
+          for (let k = 0; k < 3; k++) colors[k].push(pixels[p + k]);
+        }
+      }
+      return colors.map(channel => channel.sort((a, b) => a - b)[floor(channel.length / 2)] ?? 64);
+    }
+    function top(x) {
+      for (let y = 0; y < 76; y++) {
+        if (pixels[index(x, y) + 3] > 170) return y;
+      }
+      return 76;
+    }
+    const crown = top(0);
+    const rgb = color => 'rgb(' + color.join(',') + ')';
+    const difference = (a, b) => Math.max(...a.map((n, i) => abs(n - b[i])));
+    const band = sample(0, crown + 11);
+    const hat = [20, 32, 46, 54].some(y => {
+      const [r, g, b] = sample(0, y);
+      return r > 135 && r > g * 1.8 && r > b * 1.65;
+    });
+    const earcups = [-84, 84].every(x => {
+      const [r, g, b] = sample(x, 102, 3);
+      return pixels[index(x, 102) + 3] > 180 && b > r + 10 && g >= r && b < 164;
+    });
+    const phones = hat ? earcups : crown < 14 && band[2] > band[0] + 12 && band[0] < 140;
+    const covered = hat || phones;
+    const forehead = sample(0, covered ? 77 : crown + 17);
+    const cheeks = [-68, 68].map(x => sample(x, 107));
+    const whiteCheeks = cheeks.every(([r, g, b]) => Math.min(r, g, b) > 205);
+    const base = whiteCheeks ? cheeks[0] : hat ? sample(0, 129) : forehead;
+    const sides = [-1, 1].map(sign => {
+      const columns = [];
+      for (let x = 26; x < 88; x += 2) columns.push({ x, y: top(sign * x) });
+      const peak = Math.min(...columns.map(p => p.y));
+      const tips = columns.filter(p => p.y <= peak + 4);
+      const x = tips[floor(tips.length / 2)].x;
+      const ear = sample(sign * x, peak + 13);
+      const patch = sample(sign * 58, covered ? 70 : 42);
+      return {
+        x: covered ? 55 : clamp(x, 42, 69),
+        height: covered ? 51 : clamp(47 + (crown - peak) * .74, 54, 69),
+        roundness: clamp(tips.length * 1.05, 6, 23),
+        ear: rgb(covered ? patch : ear), patch: rgb(patch),
+        marked: !covered && difference(patch, base) > 52 && difference(patch, ear) < 52
+      };
+    });
+    // The brightest saturated pixels beside the pupil tint the strap buckle.
+    let accent = [255, 204, 53], best = 60;
+    for (let y = 64; y < 116; y += 2) {
+      for (let x = 19; x <= 53; x += 2) {
+        const p = index(x, y);
+        const color = [pixels[p], pixels[p+1], pixels[p+2]];
+        const score = Math.max(...color) - Math.min(...color) + color[1] * .24;
+        if (score > best && pixels[p+3] > 200) {
+          accent = color;
+          best = score;
+        }
+      }
+    }
+    return {
+      fur: rgb(base), sides, phones, hat,
+      accent: rgb(accent.map(n => round(lerp(n, 255, .24)))),
+      tabby: base[0] > base[2] + 56 && !sides.some(side => side.marked)
+    };
+  }
+
   async function capture(pose) {
     const shot = await api.pet.captureSnapshot({ pose, width: 960, height: 640 });
     const src = shot?.dataUrl;
@@ -284,7 +372,7 @@
       const name = details?.breed === photo.breed && typeof details?.name === 'string'
         ? details.name.trim().slice(0, 32) : '';
       const driver = {
-        portrait: photo.portrait, mode: photo.mode === '3d' ? '3D' : '2D',
+        portrait: photo.portrait, coat: readCoat(photo.portrait), mode: photo.mode === '3d' ? '3D' : '2D',
         name: name && name !== 'KuroCat' ? name : petTitle()
       };
       pet = driver;
@@ -484,131 +572,224 @@
     });
   }
 
-  function wheel(c, x, y, scale, car) {
-    at(c, x, y, scale, () => {
-      oval(c, -13, -2, 50, 55, '#112139', ink, 4);
-      oval(c, 0, 0, 49, 56, grad(c, -55, 44, '#48516b', '#1f2d4a', '#101931'), '#101e33', 4);
-      oval(c, 5, 0, 38, 45, '#162540', '#4e5b73', 3);
-      oval(c, 7, 0, 31, 38, '#182940', '#b3d0e9', 5);
-      for (let k = 0; k < 5; k++) {
-        c.save();
-        c.translate(7, 0);
-        c.scale(.83, 1);
-        c.rotate(TAU * k / 5 + .14);
-        shape(c, 'M-8 1L-5-35Q0-39 8-35L7 0Z', grad(c, -35, 2, white, '#87a5c9', '#cad8f1'), '#0f2946', 2);
-        c.restore();
+  // Front camera, in a 480 by 330 design space. The harness follows the
+  // torso. Both gloves share the wheel's axis, independent of the head.
+  function racingGlove(c, car) {
+    const [, paint, mid] = car.paint;
+    shape(c, 'M-19 10L-17 25Q0 33 16 24L17 9Z', mid, ink, 4);
+    line(c, car.trim, 4, -15, 20, -3, 23, 13, 20);
+    shape(c, 'M-17 12Q-27 3-18-10Q-7-24 12-14Q22-10 17 1Q29 2 23 11Q17 18 6 15Q-5 21-17 12Z',
+      grad(c, -18, 17, '#ffffff', '#fff9e7', '#cfdeed'), ink, 4);
+    shape(c, 'M-17-5Q-6-20 10-11L15-5Q0-8-17 2Z', paint);
+    shape(c, 'M18 0Q9 1 9 9M-11 9L-10 14M-1 11L-1 16', null, '#5b678a', 2.6);
+  }
+
+  function steeringWheel(c, car, angle) {
+    at(c, 235, 183, 1, () => {
+      // Foreshortened rim, spokes, column and centre marker.
+      c.save();
+      c.scale(1, .72);
+      c.rotate(angle);
+      oval(c, 0, 0, 57, 53, null, '#101b31', 20);
+      oval(c, 0, 0, 57, 53, null, '#424f68', 9);
+      shape(c, 'M-34-40Q-22-50-12-49', null, '#909eb7', 4);
+      line(c, yellow, 12, -3, -53, 3, -53);
+      for (let i = 0; i < 3; i++) {
+        at(c, 0, 0, 1, () => {
+          shape(c, 'M-15 0L-6 46H6L15 0Z', '#91a9c2', ink, 4);
+          oval(c, 0, 28, 3, 4, ink);
+        }, i * TAU / 3);
       }
-      oval(c, 8, 0, 13, 16, car.paint[1], ink, 3);
-      oval(c, 8, 0, 6, 7, '#ffe891', '#fff3c8', 2);
-      shape(c, 'M-39-26Q-21-64 15-50', null, '#7186a7', 4);
+      c.restore();
+      oval(c, 0, 0, 19, 16, '#213253', ink, 3);
+      paw(c, 0, 0, .72, yellow);
+      for (const side of [-1, 1]) {
+        const x = side * 53 * cos(angle) + 14 * sin(angle);
+        const y = .72 * (side * 53 * sin(angle) - 14 * cos(angle));
+        at(c, x, y, .92, () => {
+          c.scale(-side, 1);
+          racingGlove(c, car);
+        }, side * -.22 + angle * .68);
+      }
     });
   }
 
-  // The seat is behind the real pet. Scarf, wheel, gloves and bonnet sit
-  // in front, hiding the desk in the original transparent host snapshot.
-  function showcase(c, carIndex, catIndex, blink, driver = selectedPet(), finish = false) {
+  function cockpit(c, car, catId, driver, pose) {
+    const { lean = 0, turn = 0, lift = 0, tilt = 0, joy = false, flutter = 0 } = pose;
+    const [shine, main, mid, dark] = car.paint;
+    // Padded bucket seat and side bolsters.
+    shape(c, 'M126 210L144 116Q149 94 176 94H320Q346 94 353 118L368 205Z',
+      grad(c, 97, 204, '#56678b', '#15223d', '#0b1434'), ink, 6);
+    for (const side of [-1, 1]) {
+      at(c, 250, 0, 1, () => {
+        c.scale(side, 1);
+        shape(c, 'M99 203L82 139L85 111Q102 108 106 142L118 203Z', '#486085', ink, 4);
+        line(c, '#889cbb', 4, 94, 121, 104, 166);
+      });
+    }
+    at(c, 303, 130, 1, () => {
+      shape(c, 'M-12 8Q34-22 60-5T139-7L115 11L126 20Q78 32 44 13Q21 5 4 23Z', '#ff4340', ink, 4);
+      shape(c, 'M38-4Q46-9 71 2T113 5Q91 16 66 8Z', '#ffbd52');
+    }, flutter);
+    at(c, 249 + lean * 9, 145, 1, () => {
+      shape(c, 'M-93 40Q-84-19-47-26H45Q84-18 91 44L62 72H-68Z', grad(c, -25, 65, shine, main, mid, dark), ink, 5);
+      for (const side of [-1, 1]) {
+        c.save();
+        c.scale(side, 1);
+        shape(c, 'M44-16L65-6L28 58H8Z', '#1b2b49', ink, 3);
+        line(c, '#92a6bd', 3, 52, 0, 32, 32);
+        shape(c, 'M65 2L84 25Q84 49 60 53L38 39Z', mid, ink, 4);
+        line(c, car.trim, 6, 67, 13, 74, 26);
+        c.restore();
+      }
+      box(c, -12, 7, 22, 29, 5, '#dce1f5', ink, 4);
+    }, tilt * .32);
+    // The transparent portrait ends inside the collar, behind the harness.
+    at(c, 251 + lean * 13, 76 + lift, 1, () => {
+      if (driver) {
+        const photo = joy && driver.happy ? driver.happy : driver.portrait;
+        c.drawImage(photo, 0, 0, 504, 348, -111, -76, 222, 153.3);
+      } else {
+        at(c, 0, 10, .85, () => catHead(c, catId, joy));
+      }
+    }, tilt);
+    at(c, 249 + lean * 10, 138 + lift * .35, 1, () => {
+      shape(c, 'M-73-12Q-3 12 73-15L69 4Q-6 27-69 5Z', '#eb3040', ink, 4);
+      shape(c, 'M41 4L69-4L58 25Z', '#fa4f34', ink, 3);
+      oval(c, 54, 5, 9, 8, yellow, ink, 3);
+      paw(c, 54, 6, .37, ink);
+    }, tilt * .42);
+    steeringWheel(c, car, turn);
+  }
+
+  // Exposed tyres use a broad tread and a narrow alloy rim on the camera side.
+  function frontTyre(c, car, spin, near) {
+    const w = near ? 41 : 36;
+    box(c, -w, -52, 2 * w, 105, 22, grad(c, -50, 50, '#576783', '#263550', '#10182e', '#1c2539'), ink, 5);
+    c.save();
+    const tyre = new Path2D();
+    tyre.rect(-w + 3, -42, w * 2 - 6, 83);
+    c.clip(tyre);
+    for (let y = -60 + wrap(spin * 65, 21); y <= 51; y += 21) {
+      line(c, '#0a172c', 5, -w, y, -8, y + 9);
+      line(c, '#0a172c', 5, 8, y + 9, w, y);
+      line(c, '#43516b', 2, -w, y + 3, -8, y + 12);
+    }
+    c.restore();
+    line(c, '#111e35', 5, 0, -50, 0, 49);
+    if (near) {
+      oval(c, 31, -1, 25, 51, '#152138', ink, 4);
+      oval(c, 34, -1, 17, 39, '#192844', '#9eaec3', 5);
+      at(c, 34, -1, 1, () => {
+        c.scale(.44, 1);
+        c.rotate(-spin);
+        for (let i = 0; i < 5; i++) {
+          c.rotate(TAU / 5);
+          shape(c, 'M-9 2L-5-34H6L10 2Z', '#d1e8ff');
+        }
+        oval(c, 0, 0, 15, 15, car.paint[1], ink, 4);
+        oval(c, 0, 0, 6, 6, yellow);
+      });
+    }
+  }
+
+  function nose(c, carIndex) {
     const car = cars[carIndex];
-    const [light, main, mid, dark] = car.paint;
+    const [shine, main, mid, dark] = car.paint;
     const trim = car.trim;
-    const body = grad(c, 175, 294, light, main, main, mid, dark);
-    const cat = cats[catIndex];
-    oval(c, 250, 301, 232, 21, '#0917304d', null, 0, -.037);
-    oval(c, 243, 301, 204, 14, '#0b193e7d', null, 0, -.04);
-    wheel(c, 89, 256, .97, car);
-    wheel(c, 387, 235, .92, car);
-    shape(c, 'M365 176L380 142H408L398 184Z', '#4a5573', ink, 5);
-    if (carIndex === 1) {
-      shape(c, 'M345 140Q398 118 450 121L438 143Q386 161 348 155Z', main, ink, 5);
-      line(c, trim, 6, 383, 143, 437, 132);
-    } else {
-      shape(c, 'M324 133L444 119Q451 120 450 128L444 144L340 156Z', mid, ink, 5);
-      shape(c, 'M387 128L454 112Q465 110 461 121L449 150L383 153Z', main, ink, 5);
-      line(c, light, 4, 394, 132, 444, 120);
-      line(c, trim, 6, 414, 142, 444, 138);
-    }
-    shape(c, 'M63 263L120 187L324 165L431 201L400 259L236 304L65 294Z', '#1b2a4c', ink, 6);
-    shape(c, 'M110 222Q147 155 222 160L333 155Q423 147 454 210L444 239L381 246L300 274Z', body, ink, 6);
-    shape(c, 'M177 181Q189 147 302 160L364 170Q354 202 303 215L153 210Z', '#212e50', ink, 5);
-    // Scarf trails behind the driver.
-    shape(c, 'M290 147Q353 116 372 141T447 150Q429 161 404 161L420 172Q370 181 332 160L289 166Z', '#ff5345', ink, 4);
-    shape(c, 'M322 145Q359 124 377 144L400 155Q374 154 359 143Z', '#ffb041');
-    if (driver) {
-      c.save();
-      c.clip(new Path2D('M118-12H388V140L336 222H198L150 165H118Z'));
-      const photo = (finish || blink) && driver.happy ? driver.happy : driver.portrait;
-      at(c, 254, 105, 1, () => c.drawImage(photo, -126, -103, 252, 228), -.045);
-      c.restore();
-      shape(c, 'M181 151Q253 181 335 146L328 168Q264 199 185 169Z', '#ef3544', ink, 4);
-      shape(c, 'M269 167L300 155L281 190Z', '#ff4c3f', ink, 4);
-      oval(c, 284, 167, 11, 10, yellow, ink, 3);
-      paw(c, 284, 168, .43, ink);
-    } else {
-      shape(c, 'M204 208Q209 152 270 145Q322 143 335 203Z', cat.fur, ink, 5);
-      shape(c, 'M205 163Q265 173 317 153L312 176Q264 197 209 180Z', '#e82f44', ink, 4);
-      at(c, 261, 101, 1.03, () => catHead(c, catIndex, blink), -.05);
-    }
-    oval(c, 208, 195, 48, 26, null, ink, 14, .15);
-    oval(c, 208, 195, 48, 26, null, '#46516c', 7, .15);
-    line(c, yellow, 8, 202, 169, 214, 170);
-    for (const [x, y, tilt] of [[164,180,-.34],[252,190,.28]]) {
-      at(c, x, y, 1, () => {
-        oval(c, 0, 0, 19, 15, driver ? '#fff8e7' : cat.bib, ink, 4);
-        shape(c, 'M-7 13L-6 7M4 14L5 8', null, '#c68d72', 2.5);
-      }, tilt);
-    }
-    const shell = 'M26 245Q29 216 61 205L126 191Q160 181 228 192Q265 195 292 209L346 198Q379 153 427 179Q465 198 464 235L426 257L314 287L231 299L50 291Q10 283 26 245Z';
-    shape(c, shell, body, ink, 6);
+    // Low smoked windscreen. Rim ends at the mirrors, below the driver's face.
+    shape(c, 'M118 212L132 169Q136 155 156 163Q239 180 322 162Q340 157 349 170L367 214Z',
+      grad(c, 159, 214, '#c4fbff35', '#71d6ff3a', '#299deb95'), ink, 4);
+    shape(c, 'M142 163Q128 162 127 193L144 204L169 166ZM302 167L267 207H282L318 164Z', '#e4fbff75');
+    shape(c, 'M135 169Q140 158 161 165Q233 179 310 166', null, '#edffff', 2.8);
+    const shell = 'M73 241Q80 209 117 204L161 201Q211 208 296 202L346 194Q376 186 396 218L384 268Q352 290 232 292Q120 296 77 271Z';
+    shape(c, shell, grad(c, 196, 290, shine, main, main, mid, dark), ink, 6);
     c.save();
     c.clip(pathCache.get(shell));
-    shape(c, 'M10 264Q102 274 194 259L265 270L475 217L463 291L84 325Z', mid);
-    shape(c, 'M116 186L154 187Q82 218 91 270L47 270Q48 218 116 186ZM165 188L178 188Q105 223 116 271L104 271Q99 220 165 188Z', trim);
-    shape(c, 'M274 254L380 220L366 255L288 276Z', trim);
+    shape(c, 'M53 258Q235 282 387 244L409 296H58Z', mid);
+    shape(c, 'M384 184L290 290H321L405 207Z', dark);
+    shape(c, 'M201 201H225L203 296H173ZM234 201H246L227 296H214Z', trim);
     if (carIndex === 2) {
-      shape(c, 'M87 215L13 240L19 222L96 204ZM140 211L204 231L190 240L134 219Z', '#8ddfff');
-      shape(c, 'M284 249L360 213L344 230L370 225L302 263L315 244Z', '#ffdf5f');
-    }
-    if (carIndex === 1) {
-      for (let x = 0; x < 5; x++) {
-        oval(c, 351 - x * 16, 224 + x * 6, 5, 5, '#ffffdc');
+      shape(c, 'M88 211L152 247L136 215L191 255L110 234ZM318 208L265 242L278 222L246 245L267 215Z', '#7ffbff');
+    } else if (carIndex === 1) {
+      for (const x of [155, 282]) {
+        for (let j = 0; j < 3; j++) oval(c, x, 223 + j * 13, 4, 4, trim);
       }
     }
-    shape(c, 'M20 278Q121 290 183 271L316 273L457 232L445 280L279 314L40 311Z', dark);
-    shape(c, 'M55 210Q125 180 223 196Q177 199 156 202Q125 194 55 210Z', '#ffffffa8');
-    shape(c, 'M278 207Q307 211 356 192Q338 210 305 215Z', light);
+    shape(c, 'M91 220Q121 195 191 211Q125 209 91 220ZM270 207Q354 181 376 207Q341 197 270 207Z', '#ffffffa6');
     c.restore();
-    // Chrome bumper, lights and vents.
-    shape(c, 'M25 261Q76 268 174 261L204 280L193 298Q102 309 28 291L15 280Q9 263 25 261Z', '#273650', ink, 5);
-    shape(c, 'M22 265Q104 272 173 264L188 278L162 281L30 279Z', '#647694');
-    shape(c, 'M33 289Q117 302 187 291L185 298Q101 307 39 295Z', trim);
-    box(c, 55, 269, 85, 16, 8, '#11223a', ink, 3);
-    line(c, '#7e96ad', 2, 64, 275, 129, 276);
-    for (const [x, y, k] of [[44,236,.75],[151,235,1]]) {
-      at(c, x, y, k, () => {
+    // Separate lamp shapes give each chassis its own front profile.
+    for (const side of [-1, 1]) {
+      at(c, side === 1 ? 325 : 110, side === 1 ? 230 : 236, side === 1 ? 1 : .92, () => {
+        c.scale(side, 1);
         if (carIndex === 2) {
-          shape(c, 'M-22-13L24-4L15 12L-13 12Z', '#caffff', ink, 5);
-          line(c, '#63c5ff', 3, -9, 7, 13, 7);
+          shape(c, 'M-30 8L22-20L32-12L21 12L-15 20Z', '#91cdff', ink, 4);
+          shape(c, 'M-22 10L23-14L13 5Z', '#fff');
+          line(c, trim, 4, -4, 12, 19, 6);
         } else {
-          oval(c, 0, 0, 23, 21, '#d7edff', ink, 4);
-          oval(c, 1, 0, 17, 16, grad(c, -13, 15, white, '#ffffd1', '#ffbd4f'), '#d38728', 2);
-          oval(c, -4, -5, 8, 5, white);
+          oval(c, 0, 0, 26, 24, '#799aba', ink, 4);
+          oval(c, -2, -1, 21, 19, grad(c, -20, 16, '#fbffff', '#fffbdc', '#ffc448'), '#585471', 2.8);
+          oval(c, -6, -7, 10, 6, white, null, 0, -.32);
+          if (carIndex === 1) oval(c, 30, 11, 9, 8, '#fffadd', ink, 3);
         }
-      }, -.15);
+        line(c, '#ffba30', 6, -21, 28, -4, 29);
+      });
     }
-    paw(c, 93, 237, .83, ink);
-    shape(c, 'M286 276L415 243L411 259L295 291Z', '#344966', ink, 5);
-    line(c, '#e5f6ff', 4, 305, 278, 383, 259);
-    wheel(c, 418, 232, .98, car);
-    wheel(c, 246, 264, 1.17, car);
-    shape(c, 'M169 240Q177 191 218 185Q275 172 299 232Q268 192 224 201Q194 204 169 240Z', main, ink, 4);
-    shape(c, 'M184 212Q223 165 275 205Q225 178 184 212Z', light);
-    shape(c, 'M356 212Q371 170 405 168Q449 166 469 211Q418 147 356 212Z', main, ink, 4);
-    shape(c, 'M379 188Q407 159 445 187Q407 171 379 188Z', light);
-    at(c, 334, 236, 1, () => {
-      oval(c, 0, 0, 31, 25, '#fffcee', ink, 3.5);
-      badge(c, car.number, -1, 1, 27, ink);
-    }, -.2);
-    star(c, 130, 191, 10);
-    star(c, 392, 177, 8);
+    shape(c, 'M62 264Q206 287 364 257L389 258L377 287Q202 314 57 289Z',
+      grad(c, 258, 288, '#98b3cc', '#384965', '#18253f'), ink, 5);
+    shape(c, 'M66 284Q192 302 378 279', null, trim, 5);
+    shape(c, 'M129 271Q202 281 280 270L263 290Q204 297 145 289Z', '#0e1d34', ink, 4);
+    for (const x of [151,166,244,259]) line(c, '#4f6684', 3, x, 280, x + 3, 286);
+    at(c, 216, 244, 1, () => {
+      oval(c, 0, 0, 40, 31, '#ffefb5', ink, 4.5);
+      oval(c, 0, -2, 36, 26, '#fffdf0');
+      badge(c, car.number, -1, 3, 35, ink);
+    }, -.045);
+    paw(c, 207, 286, .58, yellow);
+  }
+
+  function showcase(c, carIndex, catId, joy = false, driver = selectedPet(), pose = {}) {
+    const car = cars[carIndex];
+    const [shine, main, mid, dark] = car.paint;
+    const { spin = 0, bounce = 0, turn = 0 } = pose;
+    oval(c, 241, 301, 218, 21, '#09173042', null, 0, -.032);
+    oval(c, 235, 300, 194, 15, '#0b193e91', null, 0, -.031);
+    box(c, 77, 216, 310, 68, 21, ink);
+    for (const side of [-1, 1]) {
+      at(c, side === 1 ? 407 : 92, 216, .81, () => frontTyre(c, car, spin, side === 1));
+    }
+    at(c, 0, bounce, 1, () => {
+      line(c, ink, 14, 102, 129, 132, 211);
+      line(c, ink, 14, 402, 122, 378, 210);
+      shape(c, 'M65 122L439 107L439 135L64 152Z', mid, ink, 5);
+      shape(c, 'M57 106L102 117L93 163L55 148ZM420 115L460 95L451 139L423 145Z', main, ink, 5);
+      line(c, shine, 5, 67, 115, 91, 121);
+      line(c, shine, 5, 431, 118, 452, 108);
+      shape(c, 'M93 189Q119 162 158 167L333 161Q388 145 423 204L363 265L92 262Z',
+        grad(c, 147, 259, shine, main, mid, dark), ink, 5);
+      cockpit(c, car, catId, driver, { ...pose, joy });
+      for (const side of [-1, 1]) {
+        at(c, side < 0 ? 112 : 361, side < 0 ? 183 : 174, 1, () => {
+          c.scale(side, 1);
+          line(c, ink, 9, -5, 21, 19, -4);
+          shape(c, 'M2-13Q4-25 39-21Q58-16 43-1L14 6Q0 4 2-13Z', main, ink, 4);
+          line(c, shine, 4, 12, -15, 32, -17);
+          line(c, car.trim, 4, 19, -3, 38, -7);
+        });
+      }
+    });
+    for (const side of [-1, 1]) {
+      at(c, (side < 0 ? 65 : 383) + turn * 7, side < 0 ? 257 : 253, side < 0 ? .95 : 1.05,
+        () => frontTyre(c, car, spin, side > 0), turn * .055);
+    }
+    at(c, 0, bounce, 1, () => {
+      shape(c, 'M24 240Q29 181 98 193L150 216L114 246Q82 201 24 240Z',
+        grad(c, 192, 231, shine, main, mid), ink, 5);
+      shape(c, 'M292 214Q359 158 413 196L439 229Q389 205 363 256Z',
+        grad(c, 180, 237, shine, main, mid), ink, 5);
+      shape(c, 'M39 212Q69 183 103 202Q64 199 39 212ZM322 200Q381 172 407 200Q379 187 322 200Z', '#ffffffbf');
+      nose(c, carIndex);
+    });
   }
 
   function cloud(c, x, y, size, rim, base) {
@@ -916,7 +1097,52 @@
     return { c, w, h };
   }
 
-  let blinking = false;
+  // Animate only the small foreground canvas. The landscape, logo and track
+  // tiles stay cached while the kart idles. Stop when covered or out of view.
+  const displayKart = $('show-kart');
+  let showroomView;
+  let showroomFrame = 0;
+  let rollIn = -2000;
+  let lastPaint = 0;
+  function idleKart(now, force = false) {
+    if (!showroomView || garage.hidden) return;
+    const age = Math.max(0, (now - rollIn) / 1000);
+    const idle = age > .68;
+    const still = reduced.matches || document.hidden || panel.open;
+    if (!force && idle && now - lastPaint < 62) return;
+    lastPaint = now;
+    const { c, scale, w, h } = showroomView;
+    const t = now * .001;
+    const progress = still ? 1 : clamp(age / .56, 0, 1);
+    const travel = (1 - progress) ** 3;
+    const settle = sin(progress * Math.PI * 3) * (1 - progress);
+    const look = still ? 0 : sin(t * 1.15) * .14 + sin(t * 2.1) * .08;
+    const pose = still ? {} : {
+      bounce: 7 * settle + .37 * sin(t * 3.6),
+      spin: travel * 8.2,
+      turn: settle * .26 + .048 * sin(t * 1.42),
+      tilt: look * .16 - .07 * settle, lean: look,
+      lift: 1.65 * sin(t * 2.58) - 5 * settle, flutter: .046 * sin(t * 4.7) - travel * .17
+    };
+    const joy = !still && (selectedPet() ? age > .58 && age < 1.02 : wrap(t, 5.4) < .13);
+    displayKart.style.transform = travel ? 'translateX(' + 95 * travel + '%)' : '';
+    c.clearRect(0, 0, w, h);
+    at(c, 0, 6 * scale, scale, () => showcase(c, prefs.car, prefs.cat, joy, selectedPet(), pose));
+  }
+
+  function wakeShowroom() {
+    cancelAnimationFrame(showroomFrame);
+    if (garage.hidden || document.hidden || panel.open) return;
+    idleKart(performance.now(), true);
+    if (reduced.matches) return;
+    function animate(now) {
+      if (garage.hidden || document.hidden || panel.open || reduced.matches) return;
+      idleKart(now);
+      showroomFrame = requestAnimationFrame(animate);
+    }
+    showroomFrame = requestAnimationFrame(animate);
+  }
+
   function showroom() {
     const { c, w, h } = surface($('scene'));
     const id = prefs.track;
@@ -969,7 +1195,13 @@
       left: (x - 232 * scale) + 'px', top: (base - 322 * scale) + 'px',
       width: (453 * scale) + 'px', height: (319 * scale) + 'px'
     });
-    at(c, x - 244 * scale, base - 330 * scale, scale, () => showcase(c, prefs.car, prefs.cat, blinking));
+    Object.assign(displayKart.style, {
+      left: (x - 244 * scale) + 'px', top: (base - 336 * scale) + 'px',
+      width: (480 * scale) + 'px', height: (340 * scale) + 'px'
+    });
+    showroomView = { ...surface(displayKart), scale };
+    if (panel.open) idleKart(performance.now(), true);
+    else wakeShowroom();
   }
 
   const trackButtons = [...document.querySelectorAll('.track')];
@@ -1084,11 +1316,70 @@
   // Fixed step simulation, in seconds and metres. Progress along the spline
   // and lateral position within its local road frame are independent.
   const STEP = 1 / 120;
+  const GO_TIME = .7;
   const ROAD_HALF = 6.6;
   const ROUGH = 5.72;
   const LIMIT = 7.15;
   const inputs = { left: false, right: false, gas: false, brake: false };
   const approach = (a, b, amount) => a + clamp(b - a, -amount, amount);
+
+  // The suspension, rider and loose parts respond at different rates. These
+  // springs run at the same fixed 120 Hz as the race, never in the paint loop.
+  function driverMotion() {
+    const spring = () => ({ x: 0, v: 0 });
+    return {
+      roll: spring(), body: spring(), head: spring(), pitch: spring(),
+      ear: spring(), cloth: spring(), shock: spring(),
+      fishAt: -2, passAt: -2, bumpAt: -2, speed: 0
+    };
+  }
+
+  function follow(part, goal, frequency, damping, dt) {
+    const force = (goal - part.x) * frequency * frequency;
+    part.v += (force - part.v * 2 * damping * frequency) * dt;
+    part.x += part.v * dt;
+  }
+
+  function moveDriver(r, dt, lastRank, lastFish) {
+    const m = r.motion;
+    const speed = Math.min(1, r.v / 40);
+    const corner = r.steer * speed * (r.slide > .08 ? 1.23 : 1);
+    const acceleration = clamp((r.v - m.speed) / (dt * 30), -1, 1);
+    const rough = abs(r.x) > ROUGH;
+    if (r.fish > lastFish) m.fishAt = r.elapsed;
+    if (r.rank < lastRank && r.elapsed > .8 && r.elapsed - m.passAt > 1.4) m.passAt = r.elapsed;
+    if (r.bump >= .72 && r.elapsed - m.bumpAt > .5) {
+      m.bumpAt = r.elapsed;
+      m.shock.v -= 225;
+      m.pitch.v -= 16;
+    }
+    if (r.v > m.speed + 3 && r.boost > 0) m.pitch.v += 14;
+    m.speed = r.v;
+    follow(m.roll, corner, 37, .81, dt);
+    follow(m.body, m.roll.x, 27, .83, dt);
+    follow(m.head, m.body.x, 22, .71, dt);
+    follow(m.ear, m.head.x, 18, .54, dt);
+    follow(m.cloth, m.body.x, 12, .52, dt);
+    follow(m.pitch, acceleration * .86 + (r.boost > 0 ? .63 : 0), 21, .66, dt);
+    follow(m.shock, speed * (rough ? 4.8 : .72) * sin(r.d * .52), 37, .55, dt);
+  }
+
+  function driverPose(r) {
+    if (reduced.matches) return {};
+    const m = r.motion;
+    const grip = Math.min(1, r.v / 34);
+    const lean = m.head.x;
+    const bump = m.shock.x;
+    const pass = r.elapsed - m.passAt;
+    return {
+      lean, body: m.body.x, roll: m.roll.x,
+      turn: -.51 * r.steer, tilt: -.104 * lean + bump * .011,
+      lift: 3.2 * m.pitch.x + bump * .52 - 3 * Math.max(0, 1 - pass * 2.5),
+      bounce: bump, ear: (m.ear.x - lean) * .34 + bump * .024,
+      flutter: -.19 * m.cloth.x + grip * (.066 * sin(r.elapsed * 22) + .04 * sin(r.elapsed * 35)),
+      joy: pass > .04 && pass < .39 && r.bump <= 0 && r.boost <= 0
+    };
+  }
 
   function makeRace() {
     const track = tracks[prefs.track];
@@ -1113,21 +1404,29 @@
       x, d: 0, vx: 0, v: 0, steer: 0, energy: 50, boost: 0, bump: 0, slide: 0,
       elapsed: 0, lap: 1, lapTimes: [], rank: 1 + rivals.length, countdown: 3,
       total: track.length * laps(), collected: new Set(), fish: 0,
+      launchAttempt: false, launched: false, draft: 0, newStamps: 0,
       paused: false, done: false, lastDock: -1, message: '', messageUntil: 0,
-      samples: [[0, round(x * 100)]],
+      motion: driverMotion(), samples: [[0, round(x * 100)]],
       ghost: prefs.trial && prefs.ghost ? records[currentKey()] : null
     };
   }
 
   function announce(message, duration = 1.1) {
     race.message = message;
-    race.messageUntil = race.elapsed + duration;
+    race.messageUntil = Math.max(GO_TIME, race.elapsed) + duration;
   }
 
   function boost() {
-    if (!race || race.done || race.paused || race.countdown > 0 || race.boost > 0) return;
+    if (!race || race.done || race.paused || race.boost > 0) return;
+    if (race.countdown > 0) {
+      if (!race.launchAttempt && race.countdown <= 1.4) {
+        race.launchAttempt = true;
+        race.launched = race.countdown <= .39;
+      }
+      return;
+    }
     if (race.energy < 50) {
-      announce(tr('收集小鱼，攒满半格再冲刺', 'Collect fish to fill half the gauge'));
+      announce(tr('收集小鱼，攒满半格', 'Fill half a bar to boost'));
       return;
     }
     race.energy -= 50;
@@ -1193,6 +1492,7 @@
   function drive(r, dt) {
     const car = r.car;
     const oldD = r.d, oldX = r.x;
+    const lastRank = r.rank, lastFish = r.fish;
     const bend = position(r.track, r.d).bend;
     const rough = abs(r.x) > ROUGH;
     const brake = inputs.brake;
@@ -1201,7 +1501,13 @@
     r.elapsed += dt;
     r.boost = Math.max(0, r.boost - dt);
     r.bump = Math.max(0, r.bump - dt);
-    r.energy = Math.min(100, r.energy + (turbo ? 0 : dt * Math.min(1, r.v / 32) * 1.5));
+    const following = !rough && !turbo && !brake && r.v > 16 && r.rivals.some(ai => {
+      const gap = relativeDistance(ai.d, r.d, r.track.length);
+      return !ai.finished && gap > 3 && gap < 16 && abs(ai.x - r.x) < 1.65;
+    });
+    r.draft = approach(r.draft, following ? 1 : 0, dt * 3);
+    const charge = 1.5 + (following ? 15 * r.draft : 0);
+    r.energy = Math.min(100, r.energy + (turbo ? 0 : dt * Math.min(1, r.v / 32) * charge));
     const target = rough ? car.top * .53 : car.top * (turbo ? 1.41 : 1);
     if (brake) r.v = Math.max(0, r.v - 29 * dt);
     else if (prefs.auto || inputs.gas || turbo) {
@@ -1246,6 +1552,8 @@
         audio.effect('fish', r.fish);
       }
     }
+
+    moveDriver(r, dt, lastRank, lastFish);
 
     // Interpolate crossings within the step, including the final ghost point.
     const crossing = d => (r.elapsed - dt + dt * (d - oldD) / (r.d - oldD)) * 1000;
@@ -1293,7 +1601,94 @@
     return canvas;
   }
 
-  function rearKart(c, carId, catId, steer, wave, brake, portrait) {
+  function backOfHead(c, coat, car, flex) {
+    const { sides, fur, tabby, accent, phones, hat } = coat;
+    // Front-left maps to rear-right. Only the outer silhouette and broad
+    // markings are knowable. No facial pixels are projected onto the back.
+    if (!hat) {
+      for (const sign of [-1, 1]) {
+        const ear = sides[sign < 0 ? 1 : 0];
+        at(c, sign * ear.x, -29, 1, () => {
+          c.scale(sign, 1);
+          const h = ear.height, radius = ear.roundness;
+          const p = new Path2D();
+          p.moveTo(-38, -7);
+          p.quadraticCurveTo(-radius, -h, 8, -h);
+          p.quadraticCurveTo(28, -h, 26, 21);
+          p.lineTo(-38, 12);
+          p.closePath();
+          paint(c, p, ear.ear, ink, 5);
+          c.clip(p);
+          oval(c, 18, -h + 1, 24, 12, '#ffffff29');
+          shape(c, 'M5 10Q21-2 18-25L31 17Z', '#111c4038');
+        }, flex + sign * .046);
+      }
+    }
+    const head = 'M-82-26Q-77-59-25-59Q19-64 55-52Q84-46 88-6Q104 57 37 63Q-40 72-74 46Q-99 29-82-26Z';
+    shape(c, head, fur, ink, 5);
+    c.save();
+    c.clip(pathCache.get(head));
+    for (const sign of [-1, 1]) {
+      const ear = sides[sign < 0 ? 1 : 0];
+      c.save();
+      c.scale(sign, 1);
+      if (ear.marked) {
+        shape(c, 'M24-69Q8-32 36-7T87 12L98-65Z', ear.patch);
+      }
+      if (tabby) {
+        shape(c, 'M5-66Q7-29 16-24L29-63ZM55-70Q37-41 40-26L76-53ZM96 1L57 18L94 14ZM94 23L61 32L83 35Z', '#81391885');
+      }
+      c.restore();
+    }
+    shape(c, head, grad(c, -61, 66, '#ffffff38', '#ffffff00', '#10193608', '#10193866'));
+    shape(c, 'M-45-49Q-19-58 6-54Q-30-49-45-43Z', '#ffffff4d');
+    c.restore();
+    // A paw clasp in the pet's colours, above the kart's own number plate.
+    shape(c, 'M-89-17Q-2 2 88-16L90 7Q0 26-92 8Z', '#263655', ink, 4);
+    shape(c, 'M-88-12Q0 7 88-11L89-4Q0 16-89-5Z', car.paint[1]);
+    box(c, -22, -13, 44, 34, 10, accent, ink, 4);
+    paw(c, 0, 5, .94, ink);
+    if (hat) {
+      shape(c, 'M-78-41Q-18-131 33-89L83-62Q26-76 59-36Z', '#ed3b4b', ink, 4);
+      shape(c, 'M-87-50Q-20-72 74-50L80-26Q-5-44-83-25Z', '#fff9ec', ink, 4);
+      oval(c, 81, -57, 16, 16, white, ink, 4);
+    }
+    if (phones) {
+      shape(c, 'M-89-7C-100-108 97-108 91-6', null, ink, 16);
+      shape(c, 'M-89-7C-100-108 97-108 91-6', null, '#6e84a4', 6);
+      for (const sign of [-1, 1]) {
+        box(c, sign * 88 - 15, -27, 30, 55, 13, '#344363', ink, 4);
+        line(c, accent, 5, sign * 94, -12, sign * 94, 12);
+      }
+    }
+  }
+
+  function rearDriver(c, car, catId, driver, pose) {
+    const { lean = 0, body = 0, lift = 0, ear = 0, flutter = 0, tilt = 0 } = pose;
+    // Seat surround, suit and shoulder belts in front of the rear wheels.
+    shape(c, 'M-91-78L-73-128Q-72-141-54-141H54Q72-141 73-128L91-78Z', '#34486a', ink, 5);
+    at(c, body * 8, -106, 1, () => {
+      shape(c, 'M-65 17Q-76-41 0-41Q76-41 65 17Z', car.paint[2], ink, 4);
+      for (const sign of [-1, 1]) {
+        line(c, car.trim, 9, 49 * sign, -22, 32 * sign, 11);
+      }
+    }, body * .06);
+    at(c, lean * 13, -163 + lift, .83, () => {
+      if (driver) backOfHead(c, driver.coat, car, ear);
+      else catHead(c, catId === petSlot ? 1 : catId, false, true);
+    }, -tilt);
+    at(c, body * 9, -113 + lift * .26, 1, () => {
+      shape(c, 'M-56-15Q0 4 56-15L54 3Q0 18-55 3Z', '#ed3042', ink, 4);
+      shape(c, 'M-45-9Q-5 1 38-6Q-4 5-45-5Z', '#ff9d4b');
+      at(c, -46, 0, 1, () => {
+        shape(c, 'M10 6Q-16 17-38 6T-100 3L-81-10L-99-19Q-66-29-34-11Q-14-2 7-9Z', '#ff4941', ink, 4);
+        shape(c, 'M-90-17Q-60-23-30-6Q-62-15-90-17Z', '#ffb048');
+      }, flutter);
+      oval(c, -48, -2, 10, 9, '#ff663e', ink, 3);
+    }, body * .06);
+  }
+
+  function rearKart(c, carId, catId, brake, driver, pose = {}) {
     const car = opponentCars[carId];
     const [shine, main, mid, dark] = car.paint;
     // Rear tyres, tread and rear axle.
@@ -1311,22 +1706,8 @@
       });
     }
     shape(c, 'M-109-70L-76-115Q0-146 76-115L109-70Z', mid, ink, 5);
-    // The host supplies a front view. The pet looks back over the spoiler
-    // and leans with the kart. Past pet ghosts use a neutral silhouette.
-    at(c, steer * 7, -146 + wave, .855, () => {
-      if (portrait) {
-        c.drawImage(portrait, 0, 0, 504, 374, -121, -106, 242, 180);
-        shape(c, 'M-77 38Q0 64 77 38L72 62Q0 92-72 62Z', '#ff4941', ink, 4);
-        line(c, '#ffac45', 4, -34, 55, 16, 60);
-      } else {
-        catHead(c, catId === petSlot ? 1 : catId, false, true);
-        shape(c, 'M-54 57Q0 67 55 55L56 81H-58Z', '#ff5648', ink, 4);
-      }
-    }, steer * .087);
-    at(c, -29, -95, 1, () => {
-      shape(c, 'M15 8Q-17 22-42 3T-113-1L-90-14L-105-25Q-65-32-35-13Q-13 0 10-9Z', '#ff4941', ink, 4);
-      shape(c, 'M-101-22Q-68-28-38-10Q-73-19-101-22Z', '#ffb048');
-    }, wave * .035 + steer * .09);
+    rearDriver(c, car, catId, driver, pose);
+
     const shell = 'M-110-66Q-91-95-48-99H48Q91-95 110-66L95-20Q0-4-95-20Z';
     shape(c, shell, grad(c, -94, -19, shine, main, mid, dark), ink, 5);
     shape(c, 'M-25-98H-6V-20H-32ZM25-98H6V-20H32Z', car.trim);
@@ -1355,14 +1736,7 @@
         box(c, side * 104 - 7, -105, 14, 35, 5, mid, ink, 4);
       }
     }
-    if (portrait) {
-      for (const side of [-1, 1]) {
-        at(c, 51 * side + steer * 5, -99 + wave * .32, 1, () => {
-          oval(c, 0, 0, 17, 12, '#fff8e7', ink, 4);
-          shape(c, 'M-5 10L-5 4M5 10L5 4', null, '#c68d72', 2.5);
-        }, side * .09);
-      }
-    }
+
     paw(c, 0, -86, .66, car.trim);
   }
 
@@ -1445,7 +1819,7 @@
     const drivers = [...race.rivals, race.ghost].filter(Boolean);
     for (const ai of drivers) {
       prop('kart' + ai.car + ai.cat, 302, 257, c => {
-        at(c, 0, -12, 1, () => rearKart(c, ai.car, ai.cat, 0, 0, false));
+        at(c, 0, -12, 1, () => rearKart(c, ai.car, ai.cat, false));
       });
     }
   }
@@ -1665,9 +2039,210 @@
     }
   }
 
+  // A separate, switchable on-board shot keeps the actual pet's face visible.
+  // It uses the two cached poses, never a stream of host captures.
+  const cam = $('cam');
+  const lens = new Path2D('M31 7H293Q322 7 316 36L298 137Q294 155 270 155H54Q30 155 26 137L8 36Q2 7 31 7Z');
+  function paintCamera(r, pose) {
+    const visible = prefs.camera && !r.done && !r.countdown && r.elapsed >= GO_TIME;
+    if (cam.hidden === visible) cam.hidden = !visible;
+    if (!visible) return;
+    const c = cam.getContext('2d');
+    const { lean = 0, lift = 0 } = pose;
+    const m = r.motion, t = r.elapsed;
+    const flash = r.bump > .45 ? '#ff7145' : r.boost > 0 ? '#42eaff' : r.car.paint[1];
+    c.setTransform(2, 0, 0, 2, 0, 0);
+    c.clearRect(0, 0, 324, 162);
+    c.lineJoin = c.lineCap = 'round';
+    c.save();
+    c.clip(lens);
+    c.fillStyle = grad(c, 0, 155, r.track.sky[0], r.track.sky[1], r.track.sky[2]);
+    c.fillRect(0, 0, 324, 162);
+    const speed = reduced.matches ? 0 : r.d;
+    for (let i = 0; i < 9; i++) {
+      const x = wrap(i * 53 - speed * 1.6, 394) - 32;
+      const y = 47 + (i * 23) % 53;
+      line(c, '#ffffff93', 4, x + 5, y, x + 34, y);
+    }
+    polygon(c, '#243855', 0, 101, 324, 101, 324, 160, 0, 160);
+    for (const sign of [-1, 1]) {
+      const x = 162 + 121 * sign;
+      line(c, ink, 21, x + sign * 12, 0, x - sign * 28, 151);
+      line(c, flash, 9, x + sign * 12, 0, x - sign * 28, 151);
+    }
+    // The cab camera faces the driver, so left/right motion reverses.
+    at(c, 162, 13, .755, () => {
+      c.translate(-250, 0);
+      cockpit(c, r.car, r.catId, r.driver, { ...pose, lean: -lean, lift: lift * 1.7 });
+    });
+    if (r.boost > 0 && !reduced.matches) {
+      for (const sign of [-1, 1]) {
+        for (let j = 0; j < 4; j++) {
+          const x = sign * (82 + wrap(j * 31 + t * 123, 77));
+          const y = 19 + j * 31;
+          line(c, '#efffffaf', 3, 162 + x, y, 162 + x * 1.36, y * 1.24 - 17);
+        }
+      }
+    }
+    if (!reduced.matches) {
+      const pop = (t - m.fishAt) / .64;
+      if (pop < 1) {
+        const k = Math.min(1, 2 * (1 - pop));
+        at(c, 67, 122 - 61 * pop, .52 * k, () => fishToken(c));
+        star(c, 42, 69, 12 * k);
+      }
+      if (pose.joy || t - m.bumpAt < .28) {
+        star(c, 254, 55 + 6 * sin(t * 17), 19, yellow);
+        star(c, 271, 24, 9);
+      }
+    }
+    c.restore();
+    paint(c, lens, null, ink, 12);
+    paint(c, lens, null, white, 3);
+    shape(c, 'M246 118H304L299 140Q294 159 273 159H228Z', yellow, ink, 5);
+    badge(c, r.car.number, 268, 141, 32, ink);
+  }
+
+  // The grid and victory cameras look back along the straight. They share
+  // the actual course artwork and kart geometry with the race and garage.
+  function straight(c, w, h, track, movement) {
+    const horizon = h * .43;
+    const span = Math.max(w, h * 1.37);
+    c.drawImage(panorama, (w - span) / 2, 0, span, horizon * 350 / 282);
+    c.fillStyle = grad(c, horizon, h, ...track.road, '#293859');
+    c.fillRect(0, horizon, w, h - horizon);
+    for (const side of [-1, 1]) {
+      c.save();
+      c.translate(w / 2, horizon);
+      c.scale(side, 1);
+      const end = h - horizon;
+      const shoulder = .12 * w;
+      const edge = .94 * w;
+      polygon(c, track.grass[0], shoulder, 0, w, 0, w, end, edge, end);
+      polygon(c, white, shoulder - 3, 0, shoulder + 3, 0, edge, end, edge - .04 * w, end);
+      for (let i = 0; i < 18; i++) {
+        const start = wrap(i - movement, 18);
+        const a = (start / 18) ** 2.5, b = ((start + 1.02) / 18) ** 2.5;
+        const ax = lerp(shoulder, edge, a), bx = lerp(shoulder, edge, b);
+        polygon(c, i % 2 ? white : track.kerb, ax, end * a, bx, end * b,
+          bx + 3 + w * b * .094, end * b, ax + 3 + w * a * .094, end * a);
+        if (i % 3 === 1) {
+          polygon(c, '#ffffffb0', .54 * ax, end * a, .54 * bx, end * b,
+            .54 * bx + 1 + 14 * b, end * b, .54 * ax + 1 + 14 * a, end * a);
+        }
+      }
+      // Passing scenery recedes towards the vanishing point as the car rolls.
+      const tree = props.get('tree');
+      for (let j = 0; j < 7; j++) {
+        const q = .08 + ((j + wrap(1 - movement * .12, 1)) / 7) ** 2;
+        const height = q * h * .78;
+        const width = height * tree.width / tree.height;
+        c.drawImage(tree, w * (.145 + q * .54) - width / 2, .15 * h * q - height, width, height);
+      }
+      polygon(c, ink, .14 * w, -2, .58 * w, -h * .038, .58 * w, h * .124, .14 * w, 4);
+      for (let i = 0; i < 12; i++) {
+        const x = .14 * w + i * w * .035;
+        polygon(c, i % 2 ? track.kerb : white, x, 1, x + .036 * w, 1, x + w * .036,
+          (i + 1) * h * .008 + 2, x, i * h * .008 + 2);
+      }
+      c.restore();
+    }
+    const marker = h * (.75 - .3 * Math.min(1, movement / 8));
+    const size = (marker - horizon) * .16;
+    const depth = (marker - horizon) / (h - horizon);
+    const spanAt = i => w * (.12 + .78 * depth * (1 + i * .16));
+    const cols = Math.max(10, 2 * round(spanAt(0) / size));
+    for (let row = 0; row < 2; row++) {
+      const far = spanAt(row), near = spanAt(row + 1);
+      const y = marker + size * row;
+      for (let j = 0; j < cols; j++) {
+        const a = 2 * j / cols - 1, b = a + 2 / cols;
+        polygon(c, (j + row) % 2 ? '#172c49' : '#f0f7ff',
+          w / 2 + a * far, y, w / 2 + b * far + .6, y,
+          w / 2 + b * near + .6, y + size + .6, w / 2 + a * near, y + size + .6);
+      }
+    }
+  }
+
+  function confetti(c, w, h, t) {
+    const colors = ['#ffda2e', '#ff5877', '#fffdfa', '#5ef9eb', '#ae77ff'];
+    for (let i = 0; i < 78; i++) {
+      const x = w * wrap(i * .618 + .06 * sin(t * 3 + i * 13), 1);
+      const y = h * (-.46 + wrap(.387 * i, 1) + (.48 + .14 * sin(i)) * t);
+      if (y > h || y < -12) continue;
+      if (abs(x - w * .5) < w * .19 && y < h * .6) continue;
+      const color = colors[i % colors.length];
+      if (i % 6 === 1) star(c, x, y, 6 + 4 * sin(i + t * 7), color);
+      else at(c, x, y, Math.min(w / 580, 1), () => {
+        c.fillStyle = color;
+        c.fillRect(-3, -6, 6, 13 * cos(i + t * 8));
+      }, i + t * 3);
+    }
+  }
+
+  function closeUp(r, age, finish) {
+    const { c, w, h } = roadView;
+    const ease = 1 - (1 - clamp(age / 1.35, 0, 1)) ** 3;
+    const motion = finish ? ease * 8 : 0;
+    straight(c, w, h, r.track, motion);
+    const angle = sin(age * 3.2);
+    const pose = finish ? {
+      spin: motion * 1.65, turn: -.22 * (1 - ease),
+      bounce: 8 * sin(age * 16) * (1 - ease), tilt: -.075 * sin(age * 4.7),
+      lift: -6 * sin(ease * Math.PI) + angle * 2, flutter: .09 * sin(age * 18)
+    } : {
+      bounce: 1.6 * sin(age * 32), turn: .15 * sin(age * 4.5),
+      lift: 2 * angle + 3.3 * ease, tilt: .033 * angle,
+      flutter: .068 * sin(age * 12), lean: .25 * angle
+    };
+    const base = Math.min(w / 508, h / 565);
+    const k = base * (finish ? .68 + ease * .36 : 1.085 - .13 * ease);
+    const x = w * (.5 + (finish ? .09 : .035) * (1 - ease));
+    const y = h * (finish ? .785 : .799);
+    at(c, x - 240 * k, y - 315 * k, k, () => {
+      showcase(c, r.carId, r.catId, finish && age > .38 && age < 1.23, r.driver, pose);
+    });
+    if (finish) {
+      const win = r.rank === 1 && !prefs.trial;
+      const text = win ? tr('冠军！', 'WINNER!') : r.result.best ? tr('个人最佳', 'BEST TIME') : tr('冲线！', 'FINISH!');
+      const scale = Math.min(w / 540, h / 620) * (.84 + .16 * ease);
+      at(c, w / 2, h * .139, scale, () => {
+        checks(c, -232, -11, 4, 2, 17, ink, white);
+        checks(c, 164, -11, 4, 2, 17, ink, white);
+        badge(c, text, 0, 10, 53, ink, ink, 13);
+        badge(c, text, 0, 4, 53, yellow, ink, 10);
+      }, -.04);
+      confetti(c, w, h, age);
+    } else {
+      const k = Math.min(w / 490, h / 610);
+      for (const side of [-1, 1]) {
+        at(c, w / 2, h * .154, k, () => {
+          c.scale(side, 1);
+          box(c, 53, -24, 126, 48, 18, '#19263e', '#edf9ff', 3);
+          for (let i = 0; i < 3; i++) {
+            const x = 78 + 38 * i, lit = i <= floor(age);
+            oval(c, x, 0, 15, 15, lit ? '#ff3846' : '#4d4256', '#09162b', 3);
+            oval(c, x - 3, -5, 6, 4, lit ? '#ffc99f' : '#786377');
+          }
+        });
+      }
+    }
+  }
+
   function paintRace() {
     const { c, w, h } = roadView;
     const r = race;
+    if (r.sceneTime != null) {
+      closeUp(r, r.sceneTime, true);
+      return;
+    }
+    const front = prefs.scenes && !reduced.matches ? clamp((r.countdown - 1) / .36, 0, 1) : 0;
+    game.classList.toggle('grid-shot', front > .45);
+    if (front === 1) {
+      cam.hidden = true;
+      closeUp(r, 3 - r.countdown, false);
+      return;
+    }
     const { project, horizon, heading } = makeProjection(r, w, h);
     const panW = Math.max(w * 1.16, horizon * 3.32);
     const panH = horizon * 350 / 291;
@@ -1701,8 +2276,8 @@
     const px = origin.x + r.x * origin.z;
     const py = origin.y;
     const k = origin.z * .0098;
-    const wave = reduced.matches ? 0 : sin(r.elapsed * 16) * Math.min(1, r.v / 10) *
-      (abs(r.x) > ROUGH ? 5.6 : 1.2);
+    const pose = driverPose(r);
+
     objects.sort((a, b) => b.delta - a.delta);
     objects.push({ player: true });
     for (const obj of objects) {
@@ -1710,11 +2285,11 @@
         drawObject(c, obj, project, w, h);
         continue;
       }
-      at(c, px, py + wave * .45, k, () => {
-        const portrait = (r.boost > 0 || r.done) && r.driver?.happy || r.driver?.portrait;
-        rearKart(c, r.carId, r.catId, r.steer, wave, inputs.brake, portrait);
+      at(c, px, py + (pose.bounce || 0) * .65, k, () => {
+        rearKart(c, r.carId, r.catId, inputs.brake, r.driver, pose);
         if (r.boost > 0) exhaust(c, r.elapsed, 1);
-      }, reduced.matches ? 0 : r.steer * (r.slide ? .125 : .049));
+      }, -(pose.roll || 0) * (r.slide ? .086 : .039));
+
       if (r.slide > .08 && !reduced.matches) {
         for (let i = 0; i < 12; i++) {
           const t = wrap(r.elapsed * 2.1 + .177 * i, 1);
@@ -1739,6 +2314,21 @@
     }
     if (!reduced.matches && r.boost > 0) speedLines(c, w, h, r);
     drawMap(r, ghost);
+    paintCamera(r, pose);
+    if (front > 0) {
+      const x = (1 - front) * (w + .34 * h) - .08 * h;
+      c.save();
+      c.beginPath();
+      c.moveTo(x, 0);
+      c.lineTo(w, 0);
+      c.lineTo(w, h);
+      c.lineTo(x - .18 * h, h);
+      c.clip();
+      closeUp(r, 3 - r.countdown, false);
+      c.restore();
+      line(c, ink, 24, x, 0, x - .18 * h, h);
+      line(c, yellow, 13, x, 0, x - .18 * h, h);
+    }
   }
 
   function setText(id, value) {
@@ -1750,15 +2340,24 @@
   function updateHud() {
     const r = race;
     const duringStart = r.countdown > 0;
-    const firstMoment = !duringStart && r.elapsed < .7;
+    const firstMoment = !duringStart && r.elapsed < GO_TIME;
     const waitingForGas = !prefs.auto && r.elapsed > 1 && r.v === 0;
     game.classList.toggle('show-hint', duringStart || waitingForGas);
-    setText('count', duringStart ? Math.ceil(r.countdown) : firstMoment ? 'GO!' : '');
+    const perfect = duringStart && r.countdown <= .39 && !r.launchAttempt;
+    $('count').classList.toggle('launch', perfect || (r.launched && firstMoment));
+    setText('count', duringStart ? (perfect ? tr('踩！', 'NOW!') : Math.ceil(r.countdown))
+      : firstMoment ? (r.launched ? tr('弹射！', 'BOOST!') : 'GO!') : '');
     setText('hint', duringStart ? (prefs.auto
       ? tr('自动油门 · ← → 转向 · ↓ 刹车 · 空格冲刺', 'Auto gas · ← → steer · ↓ brake · Space boost')
       : tr('↑ 油门 · ← → 转向 · ↓ 刹车 · 空格冲刺', '↑ gas · ← → steer · ↓ brake · Space boost'))
       : (waitingForGas ? tr('按住 ↑ 或油门起步', 'Hold ↑ or the gas pedal') : ''));
-    setText('callout', r.messageUntil > r.elapsed ? r.message
+    if (duringStart && r.countdown <= 1.65) {
+      setText('hint', r.launched ? tr('弹射就绪', 'Launch ready') : r.launchAttempt
+        ? tr('早了一点，正常起步', 'Too early · normal start')
+        : tr('看到「踩！」按空格或点闪电', 'Press Space or tap ⚡ on NOW!'));
+    }
+    setText('callout', firstMoment ? '' : r.messageUntil > r.elapsed ? r.message
+      : r.draft > .8 && !r.boost && r.energy < 100 ? tr('跟车充能', 'Slipstream')
       : abs(r.x) > ROUGH ? tr('驶回赛道', 'Back to the road') : '');
     if (!prefs.trial) setText('place', r.rank);
     setText('field', prefs.trial ? '' : '/6');
@@ -2032,6 +2631,7 @@
     panel.scrollTop = 0;
   }
   function hidePanel() {
+    if (panelName === 'driver' && prefs.car !== initialCar) rollIn = performance.now();
     if (panelName === 'music') {
       audio.stop();
       previewing = -1;
@@ -2039,6 +2639,7 @@
     panelName = '';
     refreshChooser = null;
     panel.close();
+    if (!garage.hidden) wakeShowroom();
   }
   function dismiss() {
     if (panelName === 'pause') resume();
@@ -2106,6 +2707,7 @@
     });
     for (const [id, dir] of [['prev', -1], ['next', 1]]) {
       $(id).onclick = () => {
+        rollIn = performance.now();
         prefs.car = wrap(prefs.car + dir, cars.length);
         changed(true);
       };
@@ -2127,6 +2729,7 @@
     $('help').onclick = instructions;
     $('start').onclick = start;
     $('pause').onclick = pause;
+    $('skip-scene').onclick = showResults;
     $('close').onclick = dismiss;
     panel.addEventListener('cancel', e => {
       e.preventDefault();
@@ -2136,7 +2739,9 @@
     drawGarage();
   }
 
+  let initialCar = 0;
   function chooseDriver() {
+    initialCar = prefs.car;
     showPanel('driver', tr('赛车与车手', 'Karts and drivers'));
     const details = el('p', 'center');
     function updateDetails() {
@@ -2231,6 +2836,8 @@
     toggle('ghost', tr('显示这条赛道的个人最佳影车', 'Show my best ghost on this track'));
     const ghostOption = content.lastElementChild;
     toggle('auto', tr('自动油门（关闭后按住 ↑ 或 W 加速）', 'Auto gas (hold ↑ or W if off)'));
+    toggle('camera', tr('车手镜头 · 比赛时显示猫咪正脸', 'Show the on-board driver camera'));
+    toggle('scenes', tr('发车特写与冲线庆祝', 'Start and finish close-ups'));
     if (api?.dock?.set || api?.bubble?.show) {
       toggle('desktop', tr('猫旁比赛进度和冲线气泡', 'Desktop race progress and finish bubble'), on => {
         if (!on) clearDesktop();
@@ -2300,6 +2907,9 @@
     showPanel('help', tr('驾驶指南', 'How to race'));
     content.append(el('p', '', tr('在 KuroCat 中切换内置或自定义猫咪，车库会自动更新。点猫咪或车名可重新实拍、换车手和赛车。发车后，换猫会在下一场生效。',
       'Switch built-in or custom cats in KuroCat. Tap the cat or kart name to refresh the photo, pick a driver or change karts. Mid-race switches apply to the next run.')));
+    row(tr('开关车手镜头', 'Driver camera'), 'V');
+    content.append(el('p', '', tr('倒计时出现「踩！」时点闪电或按空格弹射。跟在前车后面可持续充能。完成比赛后，在战绩的手账里查看印章。',
+      'Tap boost or press Space on NOW! for a fast launch. Draft behind a rival to charge. Finish to collect stamps in Records.')));
     row(tr('左右转向', 'Steer'), '← →  /  A D');
     row(tr('手动油门 / 刹车', 'Gas / Brake'), '↑ ↓  /  W S');
     row(tr('冲刺 / 暂停', 'Boost / Pause'), tr('空格 / Esc 或 P', 'Space / Esc or P'));
@@ -2325,7 +2935,15 @@
       }
       for (const entry of list) {
         const { track, car, cat, rank, trial, laps, ms } = entry;
-        const li = el('div', 'record');
+        const li = button('', 'record', () => {
+          Object.assign(prefs, { track, car, trial });
+          if (!trial) prefs.laps = laps;
+          hidePanel();
+          rollIn = performance.now();
+          changed(true);
+          toast(nameOf(tracks[track]) + ' · ' + nameOf(cars[car]));
+        });
+        li.title = tr('使用这场比赛的赛车和赛道', 'Load this kart and track');
         const info = el('div', '', nameOf(tracks[track]) + ' · ' + raceType(trial, laps));
         info.append(el('small', '', nameOf(cars[car]) + ' / ' + driverName(cat)));
         li.append(info, el('b', '', shortTime(ms)), el('span', 'rank' + (rank === 1 ? ' win' : ''),
@@ -2336,23 +2954,56 @@
     const best = button(tr('个人最佳', 'Bests'), 'choice', () => tab(false));
     const history = button(tr('最近 12 场', 'Last 12'), 'choice', () => tab(true));
     const tabs = el('div', 'choice-row');
-    tabs.append(best, history);
+    const book = button(tr('手账', 'Stamps'), 'choice', () => tab(null));
+    tabs.append(best, history, book);
     content.append(tabs, board);
     function tab(isHistory) {
-      pressed(best, !isHistory);
-      pressed(history, isHistory);
-      render(isHistory);
+      pressed(best, isHistory === false);
+      pressed(history, isHistory === true);
+      pressed(book, isHistory === null);
+      if (isHistory === null) {
+        board.replaceChildren();
+        const count = stamps.reduce((n, mask) => n + earned(mask).length, 0);
+        board.append(el('h3', 'center', tr('旅途印章　', 'Race stamps · ') + count + ' / 12'));
+        tracks.forEach((track, id) => {
+          const ticket = button('', 'ticket', () => {
+            prefs.track = id;
+            hidePanel();
+            changed(true);
+          });
+          const picture = el('canvas');
+          picture.width = 240;
+          picture.height = 170;
+          preview(picture.getContext('2d'), id, 240, 170);
+          const info = el('div');
+          info.append(el('strong', '', nameOf(track) + '　' + earned(stamps[id]).length + '/4'));
+          const seals = el('div', 'seals');
+          stampLabels().forEach((text, i) => {
+            const seal = el('span', stamps[id] & (1 << i) ? 'lit' : '');
+            seal.append(icon(['flag','boost','paw','cup'][i]), text);
+            seals.append(seal);
+          });
+          info.append(seals);
+          ticket.append(picture, info);
+          board.append(ticket);
+        });
+        board.append(el('p', 'center', tr('点选赛道回车库。单场收集 5 条小鱼可得猫爪章，完赛后入账。', 'Choose a track to return. Finish with 5 fish to earn a paw stamp.')));
+      } else {
+        render(isHistory);
+        if (board.querySelector('.record')) board.prepend(el('p', 'center', tr('点成绩，带上原赛车和赛道回车库', 'Tap a time to load the kart and track')));
+      }
       panel.scrollTop = 0;
     }
     tab(false);
     if (recent.length || Object.keys(records).length) {
       content.append(button(tr('清空比赛记录', 'Clear race data'), 'link danger', () => {
         showPanel('erase', tr('清空比赛记录？', 'Clear race data?'));
-        content.append(el('p', '', tr('将删除本技能的全部成绩和最佳影车。保留赛车、配乐和驾驶设置。此操作无法撤销。',
-          'All results and ghosts will be erased. Your preferences stay. This cannot be undone.')));
+        content.append(el('p', '', tr('将删除本技能的全部成绩、印章和最佳影车。保留赛车、配乐和驾驶设置。此操作无法撤销。',
+          'All results, stamps and ghosts will be erased. Your preferences stay. This cannot be undone.')));
         buttons(button(tr('取消', 'Cancel'), 'secondary', showRecords),
           button(tr('确认清空', 'Clear all'), 'primary', () => {
             recent.length = 0;
+            stamps.fill(0);
             for (const k of Object.keys(records)) delete records[k];
             changed();
             showRecords();
@@ -2381,6 +3032,9 @@
       if (best) {
         records[key] = prefs.trial ? { ...entry, ghost: r.samples } : entry;
       }
+      const mask = 1 | (r.launched ? 2 : 0) | (r.fish >= 5 ? 4 : 0) | (!entry.trial && entry.rank === 1 ? 8 : 0);
+      r.newStamps = mask & ~stamps[entry.track];
+      stamps[entry.track] |= mask;
       recent.unshift(entry);
       recent.length = Math.min(recent.length, 12);
       save();
@@ -2395,6 +3049,35 @@
         icon: '🏁', actionLabel: tr('查看战绩', 'See result'), accent: best ? 'amber' : 'sky', ttlMs: 6500
       });
     }
+    // Commit the result before the optional shot. Skipping it, minimizing
+    // or resizing can never advance the simulation or save a second score.
+    r.result = { entry, best, previous, title, course, valid };
+    if (!prefs.scenes || reduced.matches || document.hidden) {
+      showResults();
+      return;
+    }
+    game.classList.add('parade');
+    $('skip-scene').hidden = false;
+    const startTime = performance.now();
+    function celebrate(now) {
+      if (race !== r || panel.open) return;
+      r.sceneTime = Math.max(0, (now - startTime) / 1000);
+      if (r.sceneTime >= 1.75 || document.hidden || reduced.matches) {
+        showResults();
+        return;
+      }
+      paintRace();
+      frameId = requestAnimationFrame(celebrate);
+    }
+    celebrate(startTime);
+  }
+
+  function showResults() {
+    const r = race;
+    if (!r?.result || panel.open) return;
+    cancelAnimationFrame(frameId);
+    $('skip-scene').hidden = true;
+    const { entry, best, previous, title, course, valid } = r.result;
     showPanel('result', title);
     const art = el('canvas', 'finish-art');
     const sub = el('p', 'center', course);
@@ -2410,11 +3093,12 @@
       r.lapTimes.forEach((ms, i) => splits.append(el('span', '', tr('第 ' + (i+1) + ' 圈 ', 'Lap ' + (i+1) + ' ') + shortTime(ms))));
     }
     content.append(art, sub, time, ribbon, splits);
+    if (r.newStamps) content.append(el('div', 'stamp-news', tr('新印章　', 'New · ') + earned(r.newStamps).join(' · ')));
     content.append(el('p', 'center result-driver', driverName(r.catId, r.driver) + ' · ' + nameOf(cars[r.carId]) + ' · ' + tr('小鱼 × ', 'Fish × ') + r.fish));
     if (!valid) content.append(el('p', 'center', tr('赛程超过 24 小时，未保存。', 'Runs longer than 24 hours are not saved.')));
     buttons(button(tr('回到车库', 'Garage'), 'secondary', returnHome), button(tr('再跑一场', 'Race again'), 'primary', start));
     const { c, w, h } = surface(art);
-    const k = Math.min(h / 348, w * .8 / 480);
+    const k = Math.min(h / 332, w * .87 / 480);
     for (let i = 0; i < 34; i++) {
       const x = (.5 + .47 * sin(i * 71)) * w;
       const y = (.5 + .4 * cos(i * 31)) * h;
@@ -2423,7 +3107,7 @@
       if (i % 3 === 0) star(c, x, y, 7, color);
       else line(c, color, 4, x, y, x + 6 * sin(i), y + 7 * cos(i));
     }
-    at(c, w / 2 - 240 * k, 3, k, () => showcase(c, r.carId, r.catId, false, r.driver, true));
+    at(c, w / 2 - 240 * k, 3, k, () => showcase(c, r.carId, r.catId, true, r.driver));
     content.querySelector('.primary').focus({ preventScroll: true });
     showSaveStatus();
   }
@@ -2472,12 +3156,26 @@
   }
   window.addEventListener('keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (race?.done && !panel.open && !e.repeat && ['Escape', 'Enter', 'Space'].includes(e.code)) {
+      e.preventDefault();
+      showResults();
+      return;
+    }
     if (e.code === 'KeyP' && panelName === 'pause' && !e.repeat) {
       e.preventDefault();
       resume();
       return;
     }
     if (!active()) return;
+    if (e.code === 'KeyV') {
+      e.preventDefault();
+      if (!e.repeat) {
+        prefs.camera = !prefs.camera;
+        save();
+        announce(prefs.camera ? tr('镜头已开启', 'Camera on') : tr('镜头已关闭', 'Camera off'), .65);
+      }
+      return;
+    }
     if (e.code === 'Escape' || e.code === 'KeyP') {
       e.preventDefault();
       if (!e.repeat) pause();
@@ -2511,6 +3209,14 @@
         race.countdown = Math.max(0, race.countdown - STEP);
         if (race.countdown < 1e-8) {
           race.countdown = 0;
+          if (race.launched) {
+            race.v = 12;
+            race.boost = 1.18;
+          }
+          for (const [i, ai] of race.rivals.entries()) {
+            ai.v = [2, 4, 6, 8, 11][i];
+            if (i >= 3) ai.turbo = i === 4 ? 2.6 : 1.35;
+          }
           audio.play(prefs.song, true);
           audio.effect('go');
         } else if (Math.ceil(race.countdown) < before) audio.effect('tick');
@@ -2543,8 +3249,10 @@
     clearInput();
     clearDesktop();
     $('toast').hidden = true;
+    cancelAnimationFrame(showroomFrame);
     garage.hidden = true;
     game.hidden = false;
+    game.classList.remove('parade');
     game.classList.toggle('manual', !prefs.auto);
     label($('delta'), tr('与个人最佳影车的差距，负数表示领先', 'Gap to personal best. Negative means ahead.'));
     label($('fish-count'), tr('收集的小鱼', 'Fish collected'));
@@ -2574,6 +3282,8 @@
     row(nameOf(race.track), raceType(prefs.trial, laps()));
     row(tr('当前用时', 'Elapsed'), shortTime(race.elapsed * 1000));
     toggle('mute', tr('静音', 'Mute'));
+    toggle('camera', tr('车手镜头 · V', 'Driver camera · V'));
+    content.append(el('p', 'center', tr('← → 转向　↓ 刹车　空格冲刺　跟车充能', '← → steer · ↓ brake · Space boost · Draft to charge')));
     buttons(button(tr('继续比赛', 'Resume'), 'primary', resume));
     buttons(button(tr('回到车库', 'Garage'), 'secondary', returnHome),
       button(tr('重新开始', 'Restart'), 'secondary', start));
@@ -2609,6 +3319,7 @@
   }
 
   function loseFocus() {
+    if (race?.done && !panel.open) showResults();
     if (active()) pause();
     else if (panelName === 'music' && previewing >= 0) {
       audio.stop();
@@ -2618,7 +3329,11 @@
     clearInput();
   }
   window.addEventListener('blur', loseFocus);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) loseFocus(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) loseFocus();
+    else wakeShowroom();
+  });
+  reduced.addEventListener?.('change', wakeShowroom);
   window.addEventListener('pagehide', () => {
     loseFocus();
     clearDesktop();
@@ -2654,17 +3369,7 @@
       api.on?.('pet-changed', petChanged);
       if (prefs.usePet) loadPet(meta);
     }
-    // Idle garages are event-driven apart from a short, infrequent blink.
-    setInterval(() => {
-      if (race || panel.open || document.hidden || reduced.matches) return;
-      if (selectedPet() && !pet.happy) return;
-      blinking = true;
-      showroom();
-      setTimeout(() => {
-        blinking = false;
-        if (!garage.hidden) showroom();
-      }, selectedPet() ? 580 : 125);
-    }, 5400);
+
     garage.inert = false;
     if (storageState === 'failed') showSaveStatus();
   }

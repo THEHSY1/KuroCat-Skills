@@ -1152,7 +1152,7 @@
       "schemaVersion": 1,
       "id": "cat-racing",
       "code": "KCS-CAT-RACING",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "apiVersion": 1,
       "minClientVersion": "5.2.3",
       "author": "Thehsy",
@@ -1191,19 +1191,19 @@
         "en-US": "Put your own KuroCat behind the wheel, from the sunny bay to the neon city."
       },
       "description": {
-        "zh-CN": "当前桌宠自动上车，支持内置及自定义猫咪的 2D、3D 形象。挑选赛车和原创配乐，与五位车手竞速。沿弯道收集小鱼，踩过加速带，在直道冲刺。支持键盘和屏幕按钮，按赛道、模式与圈数保存纪录，计时赛可与个人最佳影车同跑。",
-        "zh-TW": "目前的桌寵自動上車，支援內建及自訂貓咪的 2D、3D 形象。挑選賽車和原創配樂，與五位車手競速。沿彎道收集小魚，踩過加速帶，在直道衝刺。支援鍵盤和螢幕按鈕，依賽道、模式與圈數保存紀錄，計時賽可與個人最佳影車同跑。",
-        "en-US": "Race with your active 2D or 3D pet, including custom cats. Pick a kart and original soundtrack. Collect fish, hit boost pads and sprint out of turns. Use keys or on-screen controls. Save records per course, mode and lap count, with a personal ghost in time trials."
+        "zh-CN": "让正在养的猫咪握住方向盘，支持内置和自定义的 2D、3D 桌宠。车手镜头显示桌宠实拍，追车时的背影根据实拍绘制。任选三条赛道、三辆赛车和三首配乐，与五位车手竞速，或在计时赛挑战自己的最佳影车。弹射起跑、跟车充能，挑战 12 枚赛道印章。支持键盘和屏幕按钮，成绩保存在本机。",
+        "zh-TW": "讓正在養的貓咪握住方向盤，支援內建和自訂的 2D、3D 桌寵。車手鏡頭顯示桌寵實拍，追車時的背影依實拍繪製。任選三條賽道、三輛賽車和三首配樂，與五位車手競速，或在計時賽挑戰自己的最佳影車。彈射起跑、跟車充能，挑戰 12 枚賽道印章。支援鍵盤和螢幕按鈕，成績儲存在本機。",
+        "en-US": "Put your own 2D or 3D cat behind the wheel, including custom pets. The driver camera shows your pet’s portrait, and the chase view draws a matching coat from it. Choose from three tracks, karts and songs. Race five rivals or chase your best ghost with keys or on-screen controls. Time your launch, draft behind rivals and collect 12 stamps. Records stay on your device."
       },
       "privacyNote": {
-        "zh-CN": "纯本地离线。当前桌宠的透明图和资料仅在内存中用于展示车手。仅保存选项、成绩和计时赛影车的时间与位置，不记录按键内容或活动统计。",
-        "zh-TW": "純本機離線。目前桌寵的透明圖和資料僅在記憶體中用於顯示車手。僅儲存選項、成績和計時賽影車的時間與位置，不記錄按鍵內容或活動統計。",
-        "en-US": "Offline. Pet images and details stay in memory to display the driver. Only preferences, race results and ghost times and positions are saved. No key logging or activity statistics."
+        "zh-CN": "纯本地离线。当前桌宠的透明图和资料仅在内存中用于展示车手。仅保存选项、印章、成绩和计时赛影车的时间与位置，不记录按键内容或活动统计。",
+        "zh-TW": "純本機離線。目前桌寵的透明圖和資料僅在記憶體中用於顯示車手。僅儲存選項、印章、成績和計時賽影車的時間與位置，不記錄按鍵內容或活動統計。",
+        "en-US": "Offline. Pet images and details stay in memory to display the driver. Only preferences, stamps, race results and ghost times and positions are saved. No key logging or activity statistics."
       },
       "sourcePath": "skills/cat-racing",
-      "packFile": "packs/cat-racing@1.0.1.kcskill.json",
-      "packSha256": "7c7ffe5f94a35fbe6e044ebc0901e96228a180b5a6776f099b32a5fdb9d37bec",
-      "packBytes": 145221,
+      "packFile": "packs/cat-racing@1.1.0.kcskill.json",
+      "packSha256": "fe1488c6b00751b7557569ccfcb95484b38af81410910c7de6d3a248976903a4",
+      "packBytes": 177899,
       "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" fill=\"none\" stroke=\"#142950\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"3\">\n  <path fill=\"#51ceff\" stroke=\"none\" d=\"M16 2h32q14 0 14 14v32q0 14-14 14H16Q2 62 2 48V16Q2 2 16 2Z\"/>\n  <path fill=\"#ffa942\" d=\"M15 29 14 10q1-5 13 4h11q14-11 13-3l-1 15q10 16-17 17T15 29Z\"/>\n  <path fill=\"#fff4db\" stroke=\"none\" d=\"M18 29q7-7 14-4 8-4 17 4l-2 10H20Z\"/>\n  <path d=\"M22 26v2m20-2v2M30 29h4m-2 0v2M29 15l1 3m6-3-1 3\"/>\n  <path stroke-width=\"6\" d=\"M11 41v12m42-12v12\"/>\n  <path fill=\"#ff4845\" d=\"M10 45q3-11 22-11t22 11v7H10Z\"/>\n  <path fill=\"#fff7e5\" stroke=\"none\" d=\"M28 36h8l3 14H25Z\"/>\n  <path stroke-width=\"5\" stroke=\"#ffdf51\" d=\"M17 44h4m22 0h4\"/>\n  <path d=\"M11 53h42M4 32h5m46 0h5\"/>\n</svg>"
     },
     {

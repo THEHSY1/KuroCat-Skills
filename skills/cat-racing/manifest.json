@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "cat-racing",
   "code": "KCS-CAT-RACING",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "apiVersion": 1,
   "minClientVersion": "5.2.3",
   "author": "Thehsy",
@@ -33,13 +33,13 @@
     "en-US": "Put your own KuroCat behind the wheel, from the sunny bay to the neon city."
   },
   "description": {
-    "zh-CN": "当前桌宠自动上车，支持内置及自定义猫咪的 2D、3D 形象。挑选赛车和原创配乐，与五位车手竞速。沿弯道收集小鱼，踩过加速带，在直道冲刺。支持键盘和屏幕按钮，按赛道、模式与圈数保存纪录，计时赛可与个人最佳影车同跑。",
-    "zh-TW": "目前的桌寵自動上車，支援內建及自訂貓咪的 2D、3D 形象。挑選賽車和原創配樂，與五位車手競速。沿彎道收集小魚，踩過加速帶，在直道衝刺。支援鍵盤和螢幕按鈕，依賽道、模式與圈數保存紀錄，計時賽可與個人最佳影車同跑。",
-    "en-US": "Race with your active 2D or 3D pet, including custom cats. Pick a kart and original soundtrack. Collect fish, hit boost pads and sprint out of turns. Use keys or on-screen controls. Save records per course, mode and lap count, with a personal ghost in time trials."
+    "zh-CN": "让正在养的猫咪握住方向盘，支持内置和自定义的 2D、3D 桌宠。车手镜头显示桌宠实拍，追车时的背影根据实拍绘制。任选三条赛道、三辆赛车和三首配乐，与五位车手竞速，或在计时赛挑战自己的最佳影车。弹射起跑、跟车充能，挑战 12 枚赛道印章。支持键盘和屏幕按钮，成绩保存在本机。",
+    "zh-TW": "讓正在養的貓咪握住方向盤，支援內建和自訂的 2D、3D 桌寵。車手鏡頭顯示桌寵實拍，追車時的背影依實拍繪製。任選三條賽道、三輛賽車和三首配樂，與五位車手競速，或在計時賽挑戰自己的最佳影車。彈射起跑、跟車充能，挑戰 12 枚賽道印章。支援鍵盤和螢幕按鈕，成績儲存在本機。",
+    "en-US": "Put your own 2D or 3D cat behind the wheel, including custom pets. The driver camera shows your pet’s portrait, and the chase view draws a matching coat from it. Choose from three tracks, karts and songs. Race five rivals or chase your best ghost with keys or on-screen controls. Time your launch, draft behind rivals and collect 12 stamps. Records stay on your device."
   },
   "privacyNote": {
-    "zh-CN": "纯本地离线。当前桌宠的透明图和资料仅在内存中用于展示车手。仅保存选项、成绩和计时赛影车的时间与位置，不记录按键内容或活动统计。",
-    "zh-TW": "純本機離線。目前桌寵的透明圖和資料僅在記憶體中用於顯示車手。僅儲存選項、成績和計時賽影車的時間與位置，不記錄按鍵內容或活動統計。",
-    "en-US": "Offline. Pet images and details stay in memory to display the driver. Only preferences, race results and ghost times and positions are saved. No key logging or activity statistics."
+    "zh-CN": "纯本地离线。当前桌宠的透明图和资料仅在内存中用于展示车手。仅保存选项、印章、成绩和计时赛影车的时间与位置，不记录按键内容或活动统计。",
+    "zh-TW": "純本機離線。目前桌寵的透明圖和資料僅在記憶體中用於顯示車手。僅儲存選項、印章、成績和計時賽影車的時間與位置，不記錄按鍵內容或活動統計。",
+    "en-US": "Offline. Pet images and details stay in memory to display the driver. Only preferences, stamps, race results and ghost times and positions are saved. No key logging or activity statistics."
   }
 }

@@ -61,6 +61,7 @@
   <main id="garage">
     <div class="showroom">
       <canvas id="scene" aria-hidden="true"></canvas>
+      <canvas id="show-kart" aria-hidden="true"></canvas>
       <h1 class="sr" data-en="Meow Racers">猫眯赛车</h1>
       <nav>
         <button class="round" id="mute" data-label="静音|Mute"><svg><use href="#i-sound"/></svg></button>
@@ -109,6 +110,7 @@
 
   <main id="game" tabindex="-1" hidden>
     <canvas id="road" aria-hidden="true"></canvas>
+    <button id="skip-scene" class="round" data-en="See results" hidden>查看成绩</button>
     <div class="hud">
       <div class="board">
         <div class="place"><b id="place"></b><span id="field"></span></div>
@@ -124,6 +126,7 @@
       </div>
       <button class="round" id="pause" data-label="暂停比赛|Pause race"><svg><use href="#i-pause"/></svg></button>
       <canvas id="map" width="360" height="240" aria-hidden="true"></canvas>
+      <canvas id="cam" width="648" height="324" hidden aria-hidden="true"></canvas>
       <div id="callout" role="status"></div>
       <div id="count"></div>
       <div id="hint"></div>

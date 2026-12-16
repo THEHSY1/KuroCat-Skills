@@ -94,6 +94,7 @@ nav {
 }
 #records { padding: 0 15px; }
 #records svg { fill: var(--gold); }
+#show-kart { position: absolute; pointer-events: none; }
 #driver {
   position: absolute;
   top: 15%;
@@ -314,6 +315,15 @@ h2 svg { width: 1.12em; height: 1.12em; color: var(--blue); }
 
 /* Race overlay */
 #game { position: relative; background: #295981; outline: none; touch-action: none; }
+.grid-shot .board, .grid-shot .split, .grid-shot #map, .parade .hud { visibility: hidden; }
+#skip-scene {
+  position: absolute;
+  left: 50%;
+  bottom: max(18px, 6vh);
+  translate: -50% 0;
+  padding: 0 25px;
+  background: var(--gold);
+}
 .hud { pointer-events: none; --space: clamp(12px, 2.6vw, 32px); }
 .hud button { pointer-events: auto; touch-action: none; }
 .board, #pause, #map, #telemetry, #hint, #count, #callout, .pedals { position: absolute; }
@@ -432,9 +442,32 @@ h2 svg { width: 1.12em; height: 1.12em; color: var(--blue); }
   max-width: 85%;
   text-wrap: balance;
 }
-#hint { bottom: 5.3vh; max-width: 58vw; }
+#hint { bottom: 5.3vh; max-width: 58vw; word-break: keep-all; }
 .show-hint #telemetry { visibility: hidden; }
 #callout { top: var(--space); color: #ffe562; }
+#cam {
+  position: absolute;
+  left: 50%;
+  top: var(--space);
+  translate: -50% 0;
+  width: min(32vh, clamp(106px, 21vw, 226px));
+  height: auto;
+}
+#cam:not([hidden]) ~ #callout {
+  top: calc(var(--space) + min(16vh, clamp(53px, 10.5vw, 113px)) + 6px);
+}
+@media (max-width: 585px) {
+  #cam { left: max(239px, 52%); width: 100px; }
+  #cam:not([hidden]) ~ #callout { top: calc(var(--space) + 82px); }
+}
+@media (max-width: 415px) {
+  #cam { left: 64%; width: 88px; }
+}
+.grid-shot #count {
+  top: 15.4%;
+  transform: translate(-50%, -50%);
+  font-size: min(11vh, 14vw);
+}
 #count {
   top: 9.5%;
   font: italic 1000 clamp(52px, 11vh, 125px)/1.12 var(--digits);
@@ -528,7 +561,21 @@ dialog::backdrop { background: #08183998; }
 .tune .choose svg:last-child { margin-left: auto; }
 .tune .round { --diameter: 36px; padding: 0; box-shadow: 0 2px 0 var(--ink); }
 .tune .round[aria-pressed=true] { background: var(--gold); }
-.record { font-size: 14px; }
+.record { font-size: 14px; width: 100%; text-align: left; }
+.record:hover { color: var(--blue); }
+#count.launch { color: #84ffd0; }
+.stamp-news { text-align: center; padding: 6px; background: #ffedaa; border-radius: 10px; font-size: 13px; }
+.ticket {
+  width: 100%; display: flex; align-items: center; gap: 12px; margin: 10px 0;
+  padding: 9px; background: #e4f2ff; border: 2px solid #bed8f0; border-radius: 17px; text-align: left;
+}
+.ticket:hover { border-color: var(--blue); }
+.ticket canvas { width: 25%; border-radius: 10px; }
+.ticket > div { flex: 1; }
+.seals { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }
+.seals span { display: flex; gap: 4px; align-items: center; background: #f9fcff; color: #566981; padding: 4px 6px; border-radius: 9px; font-size: 12px; }
+.seals svg { width: 14px; height: 14px; flex: none; }
+.seals .lit { color: #643708; background: var(--gold); }
 .record b { font: italic 900 16px var(--digits); font-variant-numeric: tabular-nums; margin-left: auto; }
 .record .rank { background: #dceaff; padding: 4px 7px; border-radius: 8px; }
 .record .rank.win { background: var(--gold); }
@@ -587,7 +634,7 @@ dialog::backdrop { background: #08183998; }
   .selector, #start { border-radius: 12px; }
   #start { border-width: 2px; font-size: 18px; padding: 0 3px; }
   .grid-actions { gap: 7px; }
-  #callout { font-size: 12px; padding: 5px 11px; }
+  #callout { max-width: calc(100% - 232px); font-size: 12px; padding: 5px 11px; }
   #telemetry { width: 26vw; bottom: var(--space); }
   #count { top: 12%; font-size: min(12vh, 18vw); }
   #hint { bottom: 2.9vh; max-width: 46vw; line-height: 1.6; font-size: 12px; padding: 6px 10px; }
